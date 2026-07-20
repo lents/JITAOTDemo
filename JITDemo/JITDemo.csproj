@@ -1,10 +1,19 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
+  <!--
+    Базовый режим: чистый JIT. Никаких дополнительных свойств.
+    IL лежит в .dll, машинный код рождается в момент первого вызова метода.
+    TargetFramework и прочее — в корневом Directory.Build.props.
+  -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net9.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
+
+    <!--
+      Демо намеренно дёргает JIT-специфичные API (Stopwatch + ETW-подобные счётчики),
+      анализаторы AOT тут только шумели бы.
+    -->
+    <SkipAotAnalyzers>true</SkipAotAnalyzers>
+    <UseSharedProbe>true</UseSharedProbe>
   </PropertyGroup>
 
 </Project>

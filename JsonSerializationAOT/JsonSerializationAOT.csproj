@@ -1,12 +1,25 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net9.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
+    <UseJsonWorkload>true</UseJsonWorkload>
+
     <PublishAot>true</PublishAot>
+
+    <!--
+      Три свойства ниже — главные рычаги «похудения» NativeAOT-бинаря.
+      Задание 4 в TASKS.md: замерить размер, поочерёдно включая каждое.
+
+      InvariantGlobalization=true  — выкидывает ICU (~20-30% размера!),
+                                     но ломает культурно-зависимое сравнение строк.
+      UseSystemResourceKeys=true   — вместо текстов исключений остаются коды.
+      StackTraceSupport=false      — убирает метаданные для стектрейсов.
+      OptimizationPreference=Size  — ILC оптимизирует размер, а не скорость.
+    -->
     <InvariantGlobalization>true</InvariantGlobalization>
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+    <StackTraceSupport>true</StackTraceSupport>
+    <OptimizationPreference>Speed</OptimizationPreference>
   </PropertyGroup>
 
 </Project>

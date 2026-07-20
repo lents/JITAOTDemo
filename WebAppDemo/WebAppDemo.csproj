@@ -1,9 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <TargetFramework>net7.0</TargetFramework>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
+    <!--
+      Было net7.0 — фреймворк снят с поддержки в мае 2024.
+      Blazor Server принципиально несовместим с NativeAOT (Razor-компиляция,
+      DI-граф на рефлексии), зато отлично иллюстрирует выигрыш от R2R
+      на «тяжёлом» ASP.NET-старте.
+    -->
+    <SkipAotAnalyzers>true</SkipAotAnalyzers>
+    <PublishReadyToRun>true</PublishReadyToRun>
   </PropertyGroup>
 
 </Project>

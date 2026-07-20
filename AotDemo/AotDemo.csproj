@@ -1,11 +1,26 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net9.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-    <PublishAot>true</PublishAot>  
+    <UseSharedProbe>true</UseSharedProbe>
+
+    <!--
+      Этот проект — «музей несовместимости».
+      Он СОБИРАЕТСЯ и ЗАПУСКАЕТСЯ под JIT, но под NativeAOT падает в рантайме
+      (а анализаторы предупреждают об этом ещё на этапе publish — IL3050/IL2026).
+
+      Запускаем два раза и сравниваем вывод (команды см. в Program.cs):
+        1) dotnet run под JIT                       — всё зелёное
+        2) dotnet publish с RID win-x64             — пачка warning IL2026/IL3050
+        3) запуск полученного нативного .exe        — красное
+    -->
+    <PublishAot>true</PublishAot>
+
+    <!-- Хотим ВИДЕТЬ предупреждения, а не тонуть в них: не превращаем в ошибки -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+
+    <!-- Подробный отчёт ILC о том, что и почему попало в бинарь -->
+    <IlcGenerateMapFile>true</IlcGenerateMapFile>
   </PropertyGroup>
 
 </Project>

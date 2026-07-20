@@ -1,152 +1,230 @@
-// Program.cs
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
-using System.Text.Json;
+using JitAot.Shared;
 
-Console.WriteLine("?? ������������ �������, ������������� � NativeAOT");
-Console.WriteLine("===================================================");
+// ═══════════════════════════════════════════════════════════════════════════
+//  ДЕМО 3. «Музей несовместимости»: что ломается под NativeAOT
+//
+//  ВНИМАНИЕ: файл был сохранён в неверной кодировке — весь русский текст
+//  и эмодзи превратились в «?». Переписан в UTF-8.
+//
+//  Сценарий занятия — ТРИ запуска, три разных результата:
+//
+//    (1) честный JIT (PublishAot принудительно выключен) — почти всё зелёное:
+//        dotnet run --project AotDemo -c Release -p:PublishAot=false
+//
+//    (2) JIT, но с включённым в csproj PublishAot=true:
+//        dotnet run --project AotDemo -c Release
+//        СЮРПРИЗ: часть тестов уже падает! PublishAot=true включает
+//        feature switches (например, отключает рефлексивный System.Text.Json)
+//        ещё до всякой нативной компиляции. Это фича: ошибки ловятся при
+//        обычном запуске, а не только после долгой публикации.
+//
+//    (3) настоящий NativeAOT — сначала читаем warning'и сборки, потом падения:
+//        dotnet publish AotDemo -c Release -r win-x64
+//        .\AotDemo\bin\Release\net10.0\win-x64\publish\AotDemo.exe
+//
+//  Главная мысль: компилятор ПРЕДУПРЕЖДАЕТ (IL2026/IL3050) ещё на сборке.
+//  Падение в рантайме — всегда следствие проигнорированного warning'а.
+// ═══════════════════════════════════════════════════════════════════════════
 
-try
+StartupProbe.PrintBanner("Ограничения NativeAOT");
+
+Console.WriteLine(RuntimeFeature.IsDynamicCodeSupported
+    ? "Режим: JIT. Ожидаем, что пройдут ВСЕ тесты.\n"
+    : "Режим: NativeAOT. Ожидаем падения на всём, что генерирует код в рантайме.\n");
+
+int passed = 0, failed = 0, surprises = 0;
+
+// Третий параметр — «ожидаем ли мы падения под NativeAOT» по расхожему мнению.
+// Специально сверяем ожидание с фактом: половина «общеизвестных» ограничений
+// на современном ILC уже неверна, и это самый ценный вывод демо.
+Run("Reflection.Emit — генерация типа и метода на лету", TestReflectionEmit, expectFail: true);
+Run("Динамическая загрузка сборки", TestDynamicAssemblyLoading, expectFail: true);
+Run("Позднее связывание через Type.GetType(строка)", TestLateBinding, expectFail: true);
+Run("Delegate.CreateDelegate по MethodInfo", TestDelegateFromReflection, expectFail: false);
+Run("Ключевое слово dynamic (DLR)", TestDynamicKeyword, expectFail: true);
+Run("Рефлексивная сериализация JSON", TestReflectionSerialization, expectFail: true);
+Run("Дженерик, инстанцированный в рантайме", TestRuntimeGenericInstantiation, expectFail: true);
+
+Console.WriteLine();
+Console.WriteLine(new string('=', 64));
+Console.WriteLine($"  Прошло: {passed}   Упало: {failed}   Не совпало с ожиданием: {surprises}");
+Console.WriteLine(new string('=', 64));
+
+if (surprises > 0 && !RuntimeFeature.IsDynamicCodeSupported)
 {
-    // 1. Reflection.Emit - ������������ ��������� ����
-    Console.WriteLine("\n1. ?? ���� Reflection.Emit...");
-    TestReflectionEmit();
-    Console.WriteLine("   ? Reflection.Emit ��������!");
+    Console.WriteLine("""
 
-    // 2. ������������ �������� ������
-    Console.WriteLine("\n2. ?? ���� ������������ �������� ������...");
-    TestDynamicAssemblyLoading();
-    Console.WriteLine("   ? ������������ �������� ��������!");
+      [!] СЮРПРИЗЫ — главный вывод этого демо.
 
-    // 3. ������� ���������� (Late Binding)
-    Console.WriteLine("\n3. ?? ���� �������� ����������...");
-    TestLateBinding();
-    Console.WriteLine("   ? ������� ���������� ��������!");
+          Списки «что не работает в NativeAOT», которые вы найдёте в интернете,
+          в основном написаны для .NET 7 и с тех пор устарели. ILC умнеет
+          от релиза к релизу: он статически раскрывает часть случаев
+          MakeGenericType, вытаскивает типы по строковым литералам,
+          обрабатывает простые сценарии DLR.
 
-    // 4. ������� ��������� � ��������� ���������
-    Console.WriteLine("\n4. ?? ���� ������� ���������...");
-    TestComplexReflection();
-    Console.WriteLine("   ? ������� ��������� ��������!");
+          Опасность не в том, что «рефлексия не работает». Опасность в том,
+          что она работает НЕПРЕДСКАЗУЕМО: пройдёт на вашем тесте и упадёт
+          в проде на другом наборе типов.
 
-    // 5. Dynamic keyword
-    Console.WriteLine("\n5. ?? ���� dynamic keyword...");
-    TestDynamicKeyword();
-    Console.WriteLine("   ? Dynamic keyword ��������!");
+          Отсюда единственное надёжное правило:
+          НЕ ГАДАЙТЕ — читайте warning'и на сборке и гоняйте интеграционные
+          тесты на ОПУБЛИКОВАННОМ нативном бинаре, а не на IL-сборке.
 
-    Console.WriteLine("\n?? ��� ����� ��������! ��� ���������� �� ����� �������� � NativeAOT.");
+      [?] Найдите в выводе выше тест, который прошёл вопреки ожиданию,
+          и подберите входные данные, на которых он всё-таки упадёт.
+      """);
 }
-catch (Exception ex)
+
+if (failed > 0)
 {
-    Console.WriteLine($"\n? ������: {ex.Message}");
-    Console.WriteLine($"��� ������: {ex.GetType().Name}");
+    Console.WriteLine("""
+
+      [i] Что делать с каждым из падений:
+
+          Reflection.Emit          -> сорс-генератор либо System.Linq.Expressions.Compile()
+                                      заменить на скомпилированное дерево/делегат
+          Загрузка сборок          -> плагины линкуются статически, либо остаётесь на JIT
+          Type.GetType(строка)     -> [DynamicDependency] / реестр типов на switch
+          dynamic                  -> интерфейсы, generic-констрейнты, pattern matching
+          JsonSerializer(object)   -> JsonSerializerContext (см. проект JsonSerializationAOT)
+          Дженерик из рантайма     -> перечислить нужные инстанциации явно в коде
+
+      [?] Вопрос: для ССЫЛОЧНЫХ типов рантайм переиспользует один общий код
+          (__Canon), а для VALUE-типов нужна отдельная специализация под каждую
+          комбинацию. Как это объясняет, почему MakeGenericType со свежей
+          парой value-типов — самое хрупкое место под AOT?
+      """);
 }
 
-// ==================== ������ � �������������� ��������� ====================
+StartupProbe.PrintFooter();
+StartupProbe.PauseIfInteractive(args);
 
-// 1. Reflection.Emit - ����� ���������� ������� ��� NATIVEAOT
+void Run(string name, Action test, bool expectFail)
+{
+    Console.Write($"  {name,-52}");
+
+    Exception? error = null;
+    try { test(); }
+    catch (Exception ex) { error = ex; }
+
+    bool aot = !RuntimeFeature.IsDynamicCodeSupported;
+    bool mismatch = aot && expectFail && error is null;
+
+    if (error is null)
+    {
+        Console.WriteLine(mismatch ? "OK  <- а мы ждали падения!" : "OK");
+        passed++;
+        if (mismatch) surprises++;
+    }
+    else
+    {
+        Console.WriteLine("ПАДАЕТ");
+        Console.WriteLine($"      {error.GetType().Name}: {Shorten(error.Message)}");
+        failed++;
+    }
+
+    static string Shorten(string s) => s.Length > 110 ? s[..110] + "..." : s;
+}
+
+
+// ═══════════════════════ сами тесты ════════════════════════════════════════
+
+// 1. Reflection.Emit. Под AOT — PlatformNotSupportedException.
+//    JIT-компилятора в процессе просто нет, превращать IL в машинный код некому.
 static void TestReflectionEmit()
 {
-    // ������� ������������ ������
-    var assemblyName = new AssemblyName("DynamicAssembly");
-    var assemblyBuilder = AssemblyBuilder.DefineDynamicAssembly(assemblyName, AssemblyBuilderAccess.Run);
-    var moduleBuilder = assemblyBuilder.DefineDynamicModule("DynamicModule");
+    var asm = AssemblyBuilder.DefineDynamicAssembly(
+        new AssemblyName("DynamicAssembly"), AssemblyBuilderAccess.Run);
+    var module = asm.DefineDynamicModule("DynamicModule");
+    var type = module.DefineType("DynamicType", TypeAttributes.Public);
 
-    // ������� ������������ ���
-    var typeBuilder = moduleBuilder.DefineType("DynamicType", TypeAttributes.Public);
+    var method = type.DefineMethod("Greet", MethodAttributes.Public, typeof(string), null);
+    var il = method.GetILGenerator();
+    il.Emit(OpCodes.Ldstr, "Привет из метода, которого не было при компиляции!");
+    il.Emit(OpCodes.Ret);
 
-    // ������� ������������ ����
-    var fieldBuilder = typeBuilder.DefineField("dynamicField", typeof(string), FieldAttributes.Public);
+    var created = type.CreateType();
+    var instance = Activator.CreateInstance(created);
+    var result = created.GetMethod("Greet")?.Invoke(instance, null);
 
-    // ������� ������������ �����
-    var methodBuilder = typeBuilder.DefineMethod(
-        "DynamicMethod",
-        MethodAttributes.Public,
-        typeof(string),
-        null);
-
-    // ���������� IL ��� ��� ������
-    var ilGenerator = methodBuilder.GetILGenerator();
-    ilGenerator.Emit(OpCodes.Ldstr, "Hello from dynamic method!");
-    ilGenerator.Emit(OpCodes.Ret);
-
-    // ������� ���
-    var dynamicType = typeBuilder.CreateType();
-
-    // ������� ��������� � �������� �����
-    var instance = Activator.CreateInstance(dynamicType);
-    var result = dynamicType.GetMethod("DynamicMethod")?.Invoke(instance, null);
-
-    Console.WriteLine($"   ���������: {result}");
+    if (result is not string) throw new InvalidOperationException("Метод не вернул строку");
 }
 
-// 2. ������������ �������� ������
+// 2. Загрузка сборки по пути. В NativeAOT «сборок» на диске уже нет —
+//    всё слинковано в один нативный образ.
 static void TestDynamicAssemblyLoading()
 {
-    // ������� ��������� ������ � ������
-    var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(
-        typeof(object).Assembly.Location
-    );
+    // Под JIT: сборка лежит файлом на диске, Location его вернёт, загрузка пройдёт.
+    // Под AOT: Location — пустая строка, файла нет, грузить нечего.
+    var location = Assembly.GetExecutingAssembly().Location;
+    if (string.IsNullOrEmpty(location))
+        throw new PlatformNotSupportedException(
+            "Assembly.Location пуст: в нативном образе отдельных файлов сборок не существует");
 
-    // �������� ��� ����� ���������
-    var stringType = assembly.GetType("System.String");
-    var emptyMethod = stringType?.GetMethod("Empty", BindingFlags.Public | BindingFlags.Static);
-
-    var result = emptyMethod?.Invoke(null, null);
-    Console.WriteLine($"   String.Empty: {result}");
+    var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(location);
+    Bench.Consume(assembly.GetTypes().Length);
 }
 
-// 3. ������� ����������
+// 3. Позднее связывание по строковому имени. Под AOT тип мог быть вырезан
+//    тримминогом: статический анализ не видит строку "System.Collections...".
 static void TestLateBinding()
 {
-    // ���������� ��������� ����� Type.GetType
-    var listType = Type.GetType("System.Collections.Generic.List`1[System.String]");
-    var instance = Activator.CreateInstance(listType!);
+    var listType = Type.GetType("System.Collections.Generic.List`1[System.String]")
+        ?? throw new TypeLoadException("Тип не найден: он не пережил обрезку кода");
 
-    var addMethod = listType!.GetMethod("Add");
-    addMethod?.Invoke(instance, new object[] { "Hello from late binding!" });
+    var instance = Activator.CreateInstance(listType);
+    listType.GetMethod("Add")?.Invoke(instance, ["строка через позднее связывание"]);
+    var count = listType.GetProperty("Count")?.GetValue(instance);
 
-    var countProperty = listType.GetProperty("Count");
-    var count = countProperty?.GetValue(instance);
-
-    Console.WriteLine($"   Count ����� ����������: {count}");
+    if (count is not int c || c != 1) throw new InvalidOperationException("Add не сработал");
 }
 
-// 4. ������� ��������� � ��������� ���������
-static void TestComplexReflection()
+// 4. Создание делегата из MethodInfo. Часто работает и под AOT — но только если
+//    целевой метод не был вырезан. Хороший пример «серой зоны».
+static void TestDelegateFromReflection()
 {
-    var mathType = typeof(Math);
-    var maxMethod = mathType.GetMethod("Max", new[] { typeof(int), typeof(int) });
+    var maxMethod = typeof(Math).GetMethod("Max", [typeof(int), typeof(int)])
+        ?? throw new MissingMethodException("Math.Max не найден");
 
-    // ������� ������� ����� ��������� - ��� ������������� ��� NativeAOT
-    var delegateType = typeof(Func<int, int, int>);
-    var delegateInstance = Delegate.CreateDelegate(delegateType, maxMethod!);
-
-    var func = (Func<int, int, int>)delegateInstance;
-    var result = func(10, 20);
-
-    Console.WriteLine($"   Math.Max(10, 20) = {result}");
+    var func = (Func<int, int, int>)Delegate.CreateDelegate(typeof(Func<int, int, int>), maxMethod);
+    if (func(10, 20) != 20) throw new InvalidOperationException("Неверный результат");
 }
 
-// 5. Dynamic keyword (����� �������������, �� ��� ����� ������� �������-��������)
+// 5. dynamic — это DLR, а DLR строит и компилирует деревья выражений в рантайме.
 static void TestDynamicKeyword()
 {
-    dynamic dynamicObject = new System.Dynamic.ExpandoObject();
-    dynamicObject.Name = "Dynamic Property";
-    dynamicObject.Value = 42;
-    dynamicObject.GetInfo = new Func<string>(() => $"{dynamicObject.Name}: {dynamicObject.Value}");
+    dynamic obj = new System.Dynamic.ExpandoObject();
+    obj.Name = "Динамическое свойство";
+    obj.Value = 42;
 
-    Console.WriteLine($"   Dynamic object: {dynamicObject.GetInfo()}");
+    string info = $"{obj.Name}: {obj.Value}";
+    if (!info.Contains("42")) throw new InvalidOperationException("DLR вернул не то");
 }
 
-// 6. �������������� ����: ������������ ����� ���������
+// 6. Рефлексивный JSON. Классика: работает у всех на машине, падает в проде на AOT.
 static void TestReflectionSerialization()
 {
-    var data = new { Name = "Test", Value = 123, Timestamp = DateTime.Now };
-    var json = JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
+    var data = new { Name = "Тест", Value = 123, Tags = new[] { "a", "b" } };
+    var json = System.Text.Json.JsonSerializer.Serialize(data);
 
-    // �������������� � �������������� ��������� ��� �������� ���������� ����
-    var deserialized = JsonSerializer.Deserialize(json, data.GetType());
+    var back = System.Text.Json.JsonSerializer.Deserialize(json, data.GetType());
+    if (back is null) throw new InvalidOperationException("Десериализация вернула null");
+}
 
-    Console.WriteLine($"   ������������: {json}");
+// 7. Инстанцирование дженерика в рантайме.
+//    Под AOT компилятор обязан СТАТИЧЕСКИ знать все нужные комбинации
+//    типов-аргументов. MakeGenericType со value-типом, которого нет в коде,
+//    ломается: специализацию под него никто не сгенерировал.
+static void TestRuntimeGenericInstantiation()
+{
+    var openType = typeof(Dictionary<,>);
+    var closed = openType.MakeGenericType(typeof(Guid), typeof(DateTimeOffset));
+    var instance = Activator.CreateInstance(closed)
+        ?? throw new InvalidOperationException("Не удалось создать экземпляр");
+
+    Bench.Consume(instance.GetType().Name.Length);
 }

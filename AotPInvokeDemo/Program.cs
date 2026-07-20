@@ -1,73 +1,93 @@
-﻿using System;
 using System.Runtime.InteropServices;
+using JitAot.Shared;
 
-namespace AotPInvokeDemo
+// ═══════════════════════════════════════════════════════════════════════════
+//  ДЕМО 5. Контрпример: что под NativeAOT работает ЛУЧШЕ, чем под JIT
+//
+//  После трёх демо «вот это сломается» важно показать обратную сторону.
+//  Interop с нативным кодом — родная стихия AOT: нативный код вызывает
+//  нативный код без прослоек.
+//
+//      dotnet publish AotPInvokeDemo -c Release -r win-x64
+//      .\AotPInvokeDemo\bin\Release\net10.0\win-x64\publish\AotPInvokeDemo.exe
+//
+//  Демо использует kernel32.dll -> работает только на Windows.
+// ═══════════════════════════════════════════════════════════════════════════
+
+StartupProbe.PrintBanner("P/Invoke под NativeAOT");
+
+if (!OperatingSystem.IsWindows())
 {
-    internal partial class Program
-    {
-        // 1. Define the structure that the P/Invoke call will fill.
-        // The layout must match the unmanaged structure.
-        [StructLayout(LayoutKind.Sequential)]
-        public struct SYSTEMTIME
-        {
-            public ushort wYear;
-            public ushort wMonth;
-            public ushort wDayOfWeek;
-            public ushort wDay;
-            public ushort wHour;
-            public ushort wMinute;
-            public ushort wSecond;
-            public ushort wMilliseconds;
-        }
+    Console.WriteLine("Демо использует kernel32.dll и работает только на Windows.");
+    return;
+}
 
-        // 2. Use DllImport to import the unmanaged function from kernel32.dll.
-        // This is the core of P/Invoke.
-        [LibraryImport("kernel32.dll")]
-        private static partial void GetSystemTime(out SYSTEMTIME lpSystemTime);
+Console.WriteLine("""
+    P/Invoke и NativeAOT — друзья, а не враги.
 
-        [LibraryImport("kernel32.dll")]
-        private static partial ulong GetTickCount64();
+    Ключевая деталь — АТРИБУТ:
+      [DllImport]     — маршалинг-обёртка генерируется в РАНТАЙМЕ (Reflection.Emit!)
+      [LibraryImport] — обёртка генерируется сорс-генератором в КОМПАЙЛ-ТАЙМЕ
 
-        static void Main(string[] args)
-        {
-            Console.WriteLine("╔══════════════════════════════════════════════════╗");
-            Console.WriteLine("║   Native AOT P/Invoke (DllImport) Demo          ║");
-            Console.WriteLine("╚══════════════════════════════════════════════════╝");
-            Console.WriteLine();
-            Console.WriteLine("✅ Yes, P/Invoke with DllImport/LibraryImport works perfectly with Native AOT!");
-            Console.WriteLine("   AOT is designed for interoperability with native code.");
-            Console.WriteLine();
+    Поэтому современный код пишут через LibraryImport: он и быстрее,
+    и AOT-совместим, и его сгенерированный код можно прочитать глазами
+    в obj/…/generated/. Ровно тот же приём, что у JsonSerializerContext.
 
-            // --- Demo 1: Calling GetSystemTime ---
-            Console.WriteLine("1. Calling 'GetSystemTime' from kernel32.dll...");
-            
-            // Call the imported function.
-            GetSystemTime(out SYSTEMTIME systemTime);
+    """);
 
-            // Display the results.
-            Console.WriteLine($"   Year: {systemTime.wYear}");
-            Console.WriteLine($"   Month: {systemTime.wMonth}");
-            Console.WriteLine($"   Day: {systemTime.wDay}");
-            Console.WriteLine($"   Time: {systemTime.wHour:D2}:{systemTime.wMinute:D2}:{systemTime.wSecond:D2}");
-            Console.WriteLine();
+Console.WriteLine("1. GetSystemTime из kernel32.dll");
+Native.GetSystemTime(out SystemTime now);
+Console.WriteLine($"   Дата : {now.Day:D2}.{now.Month:D2}.{now.Year}");
+Console.WriteLine($"   Время: {now.Hour:D2}:{now.Minute:D2}:{now.Second:D2} (UTC)");
+Console.WriteLine();
 
-            // --- Demo 2: Calling GetTickCount64 ---
-            Console.WriteLine("2. Calling 'GetTickCount64' from kernel32.dll...");
+Console.WriteLine("2. GetTickCount64 из kernel32.dll");
+var uptime = TimeSpan.FromMilliseconds(Native.GetTickCount64());
+Console.WriteLine($"   Аптайм системы: {uptime.Days} д {uptime.Hours} ч {uptime.Minutes} мин");
+Console.WriteLine();
 
-            // Call the imported function.
-            ulong ticks = GetTickCount64();
-            TimeSpan uptime = TimeSpan.FromMilliseconds(ticks);
+Console.WriteLine("3. Стоимость одного P/Invoke-перехода");
+double perCall = Bench.MedianMs(11, static () =>
+{
+    for (int i = 0; i < 100_000; i++) Bench.Consume(Native.GetTickCount64());
+}) / 100_000.0 * 1_000_000.0;
+Console.WriteLine($"   {perCall:N1} нс на вызов (под AOT обычно заметно меньше, чем под JIT)");
+Console.WriteLine();
 
-            // Display the results.
-            Console.WriteLine($"   System Uptime: {uptime.Days} days, {uptime.Hours} hours, {uptime.Minutes} minutes");
-            Console.WriteLine();
+Console.WriteLine("""
+   [?] Вопросы:
+       1) Почему метод с [LibraryImport] обязан быть partial и static?
+       2) Что произойдёт, если заменить LibraryImport на DllImport
+          и опубликовать с PublishAot=true? Проверьте — ответ неочевиден.
+       3) Обратное направление ([UnmanagedCallersOnly]) — зачем оно нужно
+          и какой сценарий открывает для NativeAOT-библиотек?
+   """);
 
-            Console.WriteLine("🎉 P/Invoke calls successful in an AOT-compiled application!");
-            Console.WriteLine();
-            Console.WriteLine("🔧 To build and run this demo:");
-            Console.WriteLine("   dotnet publish -c Release -r win-x64");
-            Console.WriteLine(@"   .\bin\Release\net9.0\win-x64\publish\AotPInvokeDemo.exe");
-            Console.ReadKey();
-        }
-    }
+StartupProbe.PrintFooter();
+StartupProbe.PauseIfInteractive(args);
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// <summary>Раскладка должна побайтово совпадать с SYSTEMTIME из Windows API.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct SystemTime
+{
+    public ushort Year;
+    public ushort Month;
+    public ushort DayOfWeek;
+    public ushort Day;
+    public ushort Hour;
+    public ushort Minute;
+    public ushort Second;
+    public ushort Milliseconds;
+}
+
+internal static partial class Native
+{
+    [LibraryImport("kernel32.dll")]
+    internal static partial void GetSystemTime(out SystemTime lpSystemTime);
+
+    [LibraryImport("kernel32.dll")]
+    internal static partial ulong GetTickCount64();
 }

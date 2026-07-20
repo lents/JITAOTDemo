@@ -1,10 +1,16 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net9.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
+    <UseJsonWorkload>true</UseJsonWorkload>
+
+    <!--
+      Эталон: обычный JIT + рефлексивный System.Text.Json.
+      Анализаторы AOT здесь ВКЛЮЧЕНЫ намеренно (через Directory.Build.props),
+      чтобы на сборке увидеть IL2026/IL3050 на JsonSerializer.Serialize(object).
+      Это ровно то предупреждение, которое студенты обычно игнорируют,
+      а потом получают падение в NativeAOT.
+    -->
   </PropertyGroup>
 
 </Project>

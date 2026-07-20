@@ -1,10 +1,29 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net9.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
+    <SkipAotAnalyzers>true</SkipAotAnalyzers>
+    <UseSharedProbe>true</UseSharedProbe>
+
+    <!--
+      ВНИМАНИЕ (было баг, стало демо):
+      раньше проект назывался R2R, но свойства PublishReadyToRun в нём НЕ БЫЛО.
+      То есть «R2R-демо» на самом деле работало как обычный JIT.
+      Классическая ошибка: имя проекта ничего не включает — включают свойства.
+
+      PublishReadyToRun работает ТОЛЬКО при `dotnet publish` с указанным RID:
+          dotnet publish R2R -c Release -r win-x64
+      В `dotnet build` и `dotnet run` свойство молча игнорируется.
+    -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+
+    <!--
+      Composite R2R: сборки приложения и рантайма компилируются в один R2R-образ.
+      Возможен кросс-сборочный инлайнинг => старт ещё быстрее,
+      но требует self-contained и заметно увеличивает размер.
+      Задание для студентов: включить и померить (см. TASKS.md, задание 3).
+    -->
+    <PublishReadyToRunComposite>false</PublishReadyToRunComposite>
   </PropertyGroup>
 
 </Project>

@@ -1,0 +1,54 @@
+<Project>
+
+  <!--
+    Единая точка настройки для всех демо-проектов занятия.
+    Меняем TFM здесь — меняется везде (и в скриптах сравнения тоже,
+    они читают пути динамически, а не хардкодят "net9.0").
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+
+    <!-- Чтобы вывод демо был читаемым в любой консоли -->
+    <NeutralLanguage>ru-RU</NeutralLanguage>
+
+    <!-- Единый RID по умолчанию: R2R и NativeAOT без него не публикуются -->
+    <DefaultRuntimeIdentifier>win-x64</DefaultRuntimeIdentifier>
+  </PropertyGroup>
+
+  <!--
+    Анализаторы совместимости. Включены ВЕЗДЕ, а не только в AOT-проектах —
+    это ключевая идея занятия: узнавать о проблемах на этапе сборки,
+    а не в 3 часа ночи в проде.
+
+    IsAotCompatible=true включает сразу:
+      * EnableTrimAnalyzer      (IL2xxx — обрезка кода)
+      * EnableSingleFileAnalyzer(IL3xxx — single-file)
+      * EnableAotAnalyzer       (IL3050 — динамический код)
+  -->
+  <PropertyGroup Condition="'$(SkipAotAnalyzers)' != 'true'">
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <!--
+    Общий «зонд» StartupProbe/Bench подключается ко всем консольным демо ссылкой,
+    без отдельной библиотеки: NativeAOT-проекту так проще, а студенту виднее,
+    что метрика во всех демо считается ОДИНАКОВО.
+  -->
+  <ItemGroup Condition="'$(UseSharedProbe)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)Shared\StartupProbe.cs" Link="Shared\StartupProbe.cs" />
+  </ItemGroup>
+
+  <!--
+    Общая модель данных и сценарий замера для трёх JSON-проектов.
+    Смысл: код бенчмарка ОДИН И ТОТ ЖЕ, различия — только в способе
+    сериализации и в свойствах .csproj. Именно это и сравниваем.
+  -->
+  <ItemGroup Condition="'$(UseJsonWorkload)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)Shared\StartupProbe.cs" Link="Shared\StartupProbe.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Shared\JsonWorkload.cs" Link="Shared\JsonWorkload.cs" />
+  </ItemGroup>
+
+</Project>
